@@ -1,0 +1,8 @@
+aiogram
+google-genai
+python-pptx
+Pillow
+matplotlib
+python-dotenv
+requests
+reportlab
