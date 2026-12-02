@@ -6,62 +6,48 @@ import logging
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.enum.text import PP_ALIGN
 from pptx.enum.shapes import MSO_SHAPE
 
 from gemini_ai import generate_text
 
 
 # =========================
-# DIZAYN SOZLAMALARI
+# DIZAYN
 # =========================
 
-NAVY = RGBColor(18, 32, 58)
-BLUE = RGBColor(35, 91, 170)
-LIGHT_BLUE = RGBColor(225, 237, 252)
+NAVY = RGBColor(17, 30, 55)
+BLUE = RGBColor(35, 105, 190)
+CYAN = RGBColor(50, 190, 205)
 WHITE = RGBColor(255, 255, 255)
+LIGHT = RGBColor(240, 245, 252)
 DARK = RGBColor(35, 45, 60)
-GRAY = RGBColor(110, 120, 135)
+GREY = RGBColor(110, 125, 145)
 
 
 # =========================
-# YORDAMCHI FUNKSIYALAR
+# MATN JOYLASHTIRISH
 # =========================
-
-def add_background(slide, color=WHITE):
-    shape = slide.shapes.add_shape(
-        MSO_SHAPE.RECTANGLE,
-        0, 0,
-        Inches(13.333),
-        Inches(7.5)
-    )
-    shape.fill.solid()
-    shape.fill.fore_color.rgb = color
-    shape.line.fill.background()
-
-    slide.shapes._spTree.remove(shape._element)
-    slide.shapes._spTree.insert(2, shape._element)
-
 
 def add_text(slide, text, x, y, w, h,
              size=20, color=DARK, bold=False,
              align=PP_ALIGN.LEFT):
+
     box = slide.shapes.add_textbox(
         Inches(x), Inches(y), Inches(w), Inches(h)
     )
 
-    tf = box.text_frame
-    tf.clear()
-    tf.word_wrap = True
-    tf.margin_left = Inches(0.08)
-    tf.margin_right = Inches(0.08)
-    tf.margin_top = Inches(0.05)
-    tf.margin_bottom = Inches(0.05)
+    frame = box.text_frame
+    frame.word_wrap = True
+    frame.margin_left = Inches(0.08)
+    frame.margin_right = Inches(0.08)
+    frame.margin_top = Inches(0.05)
+    frame.margin_bottom = Inches(0.05)
 
-    p = tf.paragraphs[0]
-    p.alignment = align
+    paragraph = frame.paragraphs[0]
+    paragraph.alignment = align
 
-    run = p.add_run()
+    run = paragraph.add_run()
     run.text = str(text)
     run.font.name = "Arial"
     run.font.size = Pt(size)
@@ -71,42 +57,55 @@ def add_text(slide, text, x, y, w, h,
     return box
 
 
-def add_footer(slide, number):
-    add_text(
-        slide,
-        "STUDENT AI",
-        0.55, 7.08, 3, 0.25,
-        size=10,
-        color=GRAY,
-        bold=True
+# =========================
+# FON
+# =========================
+
+def add_background(slide, color=LIGHT):
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = color
+
+
+# =========================
+# DEKORATSIYA
+# =========================
+
+def add_decoration(slide, number):
+
+    shape = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE,
+        Inches(0), Inches(0),
+        Inches(0.16), Inches(7.5)
     )
+
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = BLUE
+    shape.line.fill.background()
 
     add_text(
         slide,
-        str(number),
-        12.1, 7.05, 0.6, 0.3,
-        size=11,
-        color=GRAY,
-        align=PP_ALIGN.RIGHT
+        f"{number:02d}",
+        12.0, 7.0, 0.6, 0.3,
+        12, GREY, True
     )
 
 
 # =========================
-# AI MAZMUN YARATISH
+# AI JSON YARATISH
 # =========================
 
 def make_ai_content(topic):
 
     prompt = f"""
-Sen professional taqdimot tayyorlovchisan.
+Sen professional taqdimot muallifisan.
 
 Mavzu: {topic}
 
-O'zbek tilida aynan 15 ta slayd uchun JSON yarat.
+O'zbek tilida 13 ta mazmunli slayd uchun JSON yarat.
 
 Faqat JSON qaytar. Markdown ishlatma.
 
-Quyidagi tuzilishga amal qil:
+Tuzilma:
 
 {{
   "title": "Taqdimot sarlavhasi",
@@ -123,20 +122,20 @@ Quyidagi tuzilishga amal qil:
     }}
   ],
   "sources": [
-    "Manba nomi"
+    "Manba nomi va havolasi"
   ]
 }}
 
 Talablar:
-- Aynan 15 ta slayd bo'lsin.
-- Birinchi slayd kirish haqida bo'lsin.
-- Oxirgi slayd manbalar haqida bo'lsin.
-- Har bir slaydda 3 ta qisqa fikr bo'lsin.
-- Har bir fikr tushunarli va mazmunli bo'lsin.
+- Aynan 13 ta slayd yarat.
+- Mavzuni mantiqiy ketma-ketlikda yorit.
+- Har bir slaydda 3 ta aniq fikr bo'lsin.
+- Har bir fikr qisqa va tushunarli bo'lsin.
 - Ilmiy va rasmiy o'zbek tilidan foydalan.
-- Takroriy fikrlar yozma.
-- JSON sintaksisi to'g'ri bo'lsin.
-- Javobni ixcham yoz.
+- Takroriy ma'lumot yozma.
+- Faktlarni o'ylab topma.
+- JSON sintaksisini to'g'ri yoz.
+- Javob ixcham bo'lsin.
 """
 
     for attempt in range(3):
@@ -150,15 +149,11 @@ Talablar:
         result = str(result).strip()
 
         result = re.sub(
-            r"^```(?:json)?\s*",
-            "",
-            result
+            r"^```(?:json)?\s*", "", result
         )
 
         result = re.sub(
-            r"\s*```$",
-            "",
-            result
+            r"\s*```$", "", result
         )
 
         try:
@@ -173,19 +168,24 @@ Talablar:
             if not isinstance(data, dict):
                 raise ValueError("JSON noto'g'ri")
 
-            if not isinstance(data.get("slides"), list):
-                raise ValueError("Slaydlar topilmadi")
+            slides = data.get("slides")
 
-            if len(data["slides"]) < 3:
-                raise ValueError("Slaydlar soni yetarli emas")
+            if not isinstance(slides, list):
+                raise ValueError("Slaydlar ro'yxati topilmadi")
 
-            for slide in data["slides"]:
-                if not isinstance(slide, dict):
+            if len(slides) < 13:
+                raise ValueError("13 ta slayd yaratilmagan")
+
+            for item in slides[:13]:
+
+                if not isinstance(item, dict):
                     raise ValueError("Slayd formati noto'g'ri")
 
-                slide.setdefault("title", "Mavzu")
-                slide.setdefault("points", [])
-                slide.setdefault("conclusion", "")
+                if not isinstance(item.get("points"), list):
+                    raise ValueError("Slayd fikrlari noto'g'ri")
+
+                item.setdefault("title", "Mavzu")
+                item.setdefault("conclusion", "")
 
             data.setdefault("title", topic)
             data.setdefault("subtitle", "")
@@ -196,7 +196,7 @@ Talablar:
         except (json.JSONDecodeError, ValueError) as error:
 
             logging.warning(
-                "JSON xatosi. Urinish %s: %s",
+                "JSON xatosi, urinish %s: %s",
                 attempt + 1,
                 error
             )
@@ -205,95 +205,80 @@ Talablar:
 Mavzu: {topic}
 
 Oldingi JSON noto'g'ri bo'ldi.
-Qaytadan aynan 15 ta slayd uchun to'g'ri JSON yarat.
+Qaytadan 13 ta slayd uchun to'g'ri JSON yarat.
 
-Har bir slaydda:
-- title
-- points (3 ta fikr)
-- conclusion
-
-JSON to'liq va sintaksis jihatdan to'g'ri bo'lsin.
+Har bir slaydda title, points va conclusion bo'lsin.
 Faqat JSON qaytar.
+JSON to'liq yopilgan bo'lsin.
 """
 
     raise ValueError(
-        "AI to'g'ri JSON yarata olmadi. Qayta urinib ko'ring."
+        "AI 3 urinishda ham to'g'ri JSON yarata olmadi."
     )
 
 
 # =========================
-# MUQOVA SLAYDI
+# MUQOVA
 # =========================
 
-def add_cover(prs, title, subtitle):
+def create_cover(prs, title, subtitle):
 
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide = prs.slides.add_slide(
+        prs.slide_layouts[6]
+    )
+
     add_background(slide, NAVY)
 
-    # Dekorativ shakl
-    circle = slide.shapes.add_shape(
-        MSO_SHAPE.OVAL,
-        Inches(9.7), Inches(-1.0),
-        Inches(4.5), Inches(4.5)
-    )
-    circle.fill.solid()
-    circle.fill.fore_color.rgb = BLUE
-    circle.line.fill.background()
-
-    add_text(
-        slide,
-        "TAQDIMOT",
-        0.9, 1.5, 5, 0.5,
-        size=20,
-        color=LIGHT_BLUE,
-        bold=True
-    )
-
-    add_text(
-        slide,
-        title,
-        0.9, 2.3, 11.2, 2.0,
-        size=32,
-        color=WHITE,
-        bold=True
-    )
-
-    add_text(
-        slide,
-        subtitle,
-        0.95, 4.5, 10.5, 1.0,
-        size=18,
-        color=LIGHT_BLUE
-    )
-
-    add_text(
-        slide,
-        "STUDENT AI",
-        0.95, 6.6, 4, 0.4,
-        size=14,
-        color=WHITE,
-        bold=True
-    )
-
-
-# =========================
-# ASOSIY SLAYDLAR
-# =========================
-
-def add_content_slide(prs, item, number):
-
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
-    add_background(slide)
-
-    # Yuqori rangli chiziq
-    line = slide.shapes.add_shape(
+    shape = slide.shapes.add_shape(
         MSO_SHAPE.RECTANGLE,
-        0, 0,
-        Inches(13.333), Inches(0.18)
+        Inches(0.8), Inches(1.3),
+        Inches(0.12), Inches(4.5)
     )
-    line.fill.solid()
-    line.fill.fore_color.rgb = BLUE
-    line.line.fill.background()
+
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = CYAN
+    shape.line.fill.background()
+
+    add_text(
+        slide, "TAQDIMOT",
+        1.3, 1.45, 5, 0.5,
+        16, CYAN, True
+    )
+
+    add_text(
+        slide, title,
+        1.3, 2.1, 10.8, 2.0,
+        34, WHITE, True
+    )
+
+    add_text(
+        slide, subtitle,
+        1.35, 4.4, 9.5, 1.0,
+        19, LIGHT
+    )
+
+    add_text(
+        slide,
+        "AI Presentation | Talabalar",
+        1.35, 6.65, 8, 0.4,
+        13, CYAN
+    )
+
+    return slide
+
+
+# =========================
+# ASOSIY SLAYD
+# =========================
+
+def create_content_slide(prs, item, number):
+
+    slide = prs.slides.add_slide(
+        prs.slide_layouts[6]
+    )
+
+    add_background(slide)
+    add_decoration(slide, number)
 
     title = item.get("title", "Mavzu")
     points = item.get("points", [])
@@ -302,77 +287,82 @@ def add_content_slide(prs, item, number):
     add_text(
         slide,
         title,
-        0.65, 0.55, 12, 0.85,
-        size=27,
-        color=NAVY,
-        bold=True
+        0.75, 0.45, 11.3, 0.85,
+        27, NAVY, True
     )
+
+    line = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE,
+        Inches(0.8), Inches(1.42),
+        Inches(1.2), Inches(0.06)
+    )
+
+    line.fill.solid()
+    line.fill.fore_color.rgb = CYAN
+    line.line.fill.background()
 
     y = 1.8
 
     for point in points[:5]:
 
-        box = slide.shapes.add_shape(
+        card = slide.shapes.add_shape(
             MSO_SHAPE.ROUNDED_RECTANGLE,
-            Inches(0.75), Inches(y),
-            Inches(11.8), Inches(0.85)
+            Inches(0.85), Inches(y),
+            Inches(11.6), Inches(0.85)
         )
 
-        box.fill.solid()
-        box.fill.fore_color.rgb = LIGHT_BLUE
-        box.line.fill.background()
+        card.fill.solid()
+        card.fill.fore_color.rgb = WHITE
+        card.line.color.rgb = LIGHT
 
         add_text(
             slide,
             "• " + str(point),
-            1.0, y + 0.12, 11.2, 0.6,
-            size=18,
-            color=DARK
+            1.1, y + 0.12, 11.0, 0.6,
+            18, DARK
         )
 
-        y += 1.05
+        y += 1.0
 
     if conclusion:
 
         add_text(
             slide,
-            "XULOSA",
-            0.8, 6.2, 2, 0.35,
-            size=13,
-            color=BLUE,
-            bold=True
+            "XULOSA:",
+            0.9, 6.65, 1.5, 0.3,
+            12, BLUE, True
         )
 
         add_text(
             slide,
             conclusion,
-            2.0, 6.12, 10.2, 0.55,
-            size=14,
-            color=DARK
+            2.3, 6.55, 9.5, 0.45,
+            12, DARK
         )
 
-    add_footer(slide, number)
+    return slide
 
 
 # =========================
-# MANBALAR SLAYDI
+# MANBALAR
 # =========================
 
-def add_sources_slide(prs, sources):
+def create_sources_slide(prs, sources):
 
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide = prs.slides.add_slide(
+        prs.slide_layouts[6]
+    )
+
     add_background(slide, NAVY)
 
     add_text(
         slide,
         "FOYDALANILGAN MANBALAR",
         0.8, 0.7, 11.8, 0.8,
-        size=27,
-        color=WHITE,
-        bold=True
+        27, WHITE, True
     )
 
-    if not sources:
+    if not isinstance(sources, list) or not sources:
         sources = [
             "Mavzuga oid ilmiy adabiyotlar",
             "Rasmiy internet manbalari",
@@ -387,8 +377,7 @@ def add_sources_slide(prs, sources):
             slide,
             f"{index}. {source}",
             1.0, y, 11.2, 0.65,
-            size=17,
-            color=LIGHT_BLUE
+            17, LIGHT
         )
 
         y += 0.8
@@ -397,11 +386,11 @@ def add_sources_slide(prs, sources):
         slide,
         "E'TIBORINGIZ UCHUN RAHMAT!",
         0.8, 6.4, 11.8, 0.55,
-        size=22,
-        color=WHITE,
-        bold=True,
-        align=PP_ALIGN.CENTER
+        22, WHITE, True,
+        PP_ALIGN.CENTER
     )
+
+    return slide
 
 
 # =========================
@@ -410,7 +399,10 @@ def add_sources_slide(prs, sources):
 
 def create_presentation(topic, filename="taqdimot.pptx"):
 
-    logging.info("Taqdimot tayyorlanmoqda: %s", topic)
+    logging.info(
+        "Taqdimot tayyorlanmoqda: %s",
+        topic
+    )
 
     data = make_ai_content(topic)
 
@@ -419,28 +411,33 @@ def create_presentation(topic, filename="taqdimot.pptx"):
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
 
-    title = data.get("title", topic)
-    subtitle = data.get("subtitle", "")
-
     # 1-slayd: Muqova
-    add_cover(prs, title, subtitle)
-
-    slides = data.get("slides", [])
+    create_cover(
+        prs,
+        data.get("title", topic),
+        data.get("subtitle", "")
+    )
 
     # 2-14-slaydlar: Asosiy ma'lumotlar
-    content_slides = slides[1:-1]
+    for index, item in enumerate(data["slides"][:13], 2):
 
-    for index, item in enumerate(content_slides, 2):
-        add_content_slide(prs, item, index)
+        create_content_slide(
+            prs,
+            item,
+            index
+        )
 
-    # Oxirgi slayd: Manbalar
-    add_sources_slide(
+    # 15-slayd: Manbalar
+    create_sources_slide(
         prs,
         data.get("sources", [])
     )
 
     prs.save(filename)
 
-    logging.info("Taqdimot saqlandi: %s", filename)
+    logging.info(
+        "PowerPoint muvaffaqiyatli saqlandi: %s",
+        filename
+    )
 
     return filename
