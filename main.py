@@ -1,237 +1,358 @@
 
 import os
+import re
 import asyncio
 import logging
+import secrets
+from pathlib import Path
 
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart, Command
-from aiogram.types import Message, FSInputFile
+from aiogram.filters import CommandStart
+from aiogram.types import Message, FSInputFile, Update
 from dotenv import load_dotenv
 
 from gemini_ai import generate_text
 from pdf_creator import create_pdf
 from presentation import create_presentation
 
+
+# =========================
+# SOZLAMALAR
+# =========================
+
 load_dotenv()
-logging.basicConfig(level=logging.INFO)
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-
 if not TOKEN:
-    raise ValueError("Telegram bot token topilmadi!")
+    raise ValueError("TELEGRAM_BOT_TOKEN topilmadi!")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+WEBHOOK_PATH = "/telegram-webhook"
+WEBHOOK_SECRET = secrets.token_urlsafe(32)
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+# =========================
+# MATN TURINI ANIQLASH
+# =========================
 
 def detect_intent(text):
-    t = text.lower().replace("’", "'").replace("‘", "'")
+    t = text.lower().replace("’", "'").replace("‘", "'").strip()
 
+    # Oddiy savollarni fayl yaratish deb qabul qilmaslik
+    question_words = ["nima", "degani", "qanday", "farqi", "tushuntir"]
+    if any(word in t.split() for word in question_words):
+        return "chat"
+
+    pdf_words = ["pdf", "пдф"]
     ppt_words = [
-        "taqdimot", "prezentatsiya", "slayd",
-        "powerpoint", "ppt", "slaydli"
+        "slayd", "slaydlar", "taqdimot",
+        "prezentatsiya", "powerpoint", "ppt", "pptx"
     ]
 
-    pdf_words = [
-        "pdf qilib", "pdf tayyorla", "pdf yarat",
-        "pdf format", "pdf fayl", "pdf kerak"
+    action_words = [
+        "qilib ber", "tayyorla", "tayyorlab ber",
+        "yarat", "yasab ber", "kerak", "qil"
     ]
+
+    has_action = any(word in t for word in action_words)
 
     if any(word in t for word in pdf_words):
-        return "pdf"
+        if has_action or t in pdf_words:
+            return "pdf"
 
     if any(word in t for word in ppt_words):
-        return "ppt"
+        if has_action or t in ppt_words:
+            return "ppt"
 
     return "chat"
 
 
-async def remove_waiting(waiting):
+# =========================
+# MAVZUNI AJRATISH
+# =========================
+
+def extract_topic(text):
+    topic = text.strip()
+
+    patterns = [
+        r"pdf qilib ber",
+        r"pdf tayyorla",
+        r"pdf tayyorlab ber",
+        r"pdf yarat",
+        r"pdf qilib",
+        r"slayd qilib ber",
+        r"slayd tayyorla",
+        r"slayd tayyorlab ber",
+        r"taqdimot qilib ber",
+        r"taqdimot tayyorla",
+        r"taqdimot tayyorlab ber",
+        r"prezentatsiya qilib ber",
+        r"prezentatsiya tayyorla",
+        r"powerpoint",
+        r"slaydlar",
+        r"slayd",
+        r"taqdimot",
+        r"prezentatsiya",
+        r"\bpptx?\b",
+        r"\bpdf\b",
+        r"menga",
+        r"kerak",
+        r"iltimos",
+        r"haqida",
+        r"bo'yicha",
+        r"bo‘yicha"
+    ]
+
+    for pattern in patterns:
+        topic = re.sub(pattern, " ", topic, flags=re.IGNORECASE)
+
+    topic = re.sub(r"\s+", " ", topic).strip(" .,!?-")
+
+    return topic
+
+
+# =========================
+# KUTISH XABARI
+# =========================
+
+async def remove_waiting(message):
     try:
-        await waiting.delete()
+        await message.delete()
     except Exception:
-        logging.exception("Kutish xabarini o'chirishda xatolik")
+        pass
 
 
-async def send_presentation(message, topic):
-    filename = f"taqdimot_{message.from_user.id}.pptx"
+# =========================
+# SLAYD YARATISH
+# =========================
 
-    waiting = await message.answer(
-        "⏳ Mavzu tahlil qilinmoqda. PowerPoint tayyorlanmoqda..."
-    )
+async def send_presentation(message, topic, waiting):
+    filename = BASE_DIR / f"presentation_{message.from_user.id}.pptx"
 
     try:
         await asyncio.to_thread(
-            create_presentation, topic, filename
+            create_presentation,
+            topic,
+            str(filename)
         )
+
+        if not filename.exists():
+            raise FileNotFoundError("Slayd fayli yaratilmadi.")
 
         await message.answer_document(
-            FSInputFile(filename),
-            caption=f"📊 {topic} mavzusidagi taqdimot tayyor!"
+            FSInputFile(str(filename)),
+            caption=f"✅ «{topic}» mavzusida taqdimot tayyor!"
         )
 
-        await remove_waiting(waiting)
-
     except Exception:
-        logging.exception("PowerPoint yaratishda xatolik")
-        await waiting.edit_text(
-            "❌ Taqdimot yaratishda xatolik yuz berdi."
+        logger.exception("Slayd yaratishda xatolik")
+        await message.answer(
+            "❌ Slayd yaratishda xatolik yuz berdi. "
+            "Iltimos, qayta urinib ko‘ring."
         )
 
     finally:
-        if os.path.exists(filename):
-            os.remove(filename)
+        await remove_waiting(waiting)
+        if filename.exists():
+            filename.unlink()
 
 
-async def send_pdf(message, topic):
-    filename = f"material_{message.from_user.id}.pdf"
+# =========================
+# PDF YARATISH
+# =========================
 
-    waiting = await message.answer(
-        "⏳ PDF hujjat tayyorlanmoqda..."
-    )
+async def send_pdf(message, topic, waiting):
+    filename = BASE_DIR / f"document_{message.from_user.id}.pdf"
 
     try:
-        content = await asyncio.to_thread(
-            generate_text,
-            f"{topic} mavzusida o'zbek tilida batafsil va tartibli material yoz."
-        )
+        text = await asyncio.to_thread(generate_text, topic)
 
-        if not content or content.startswith("Kechirasiz"):
-            await waiting.edit_text(
-                content or "AI javob yaratolmadi."
-            )
-            return
+        if not text:
+            raise ValueError("Matn yaratilmadi.")
 
         await asyncio.to_thread(
-            create_pdf, topic, content, filename
+            create_pdf,
+            text,
+            str(filename)
         )
+
+        if not filename.exists():
+            raise FileNotFoundError("PDF fayli yaratilmadi.")
 
         await message.answer_document(
-            FSInputFile(filename),
-            caption=f"📄 {topic} mavzusidagi PDF tayyor!"
+            FSInputFile(str(filename)),
+            caption=f"✅ «{topic}» mavzusida PDF tayyor!"
         )
 
-        await remove_waiting(waiting)
-
     except Exception:
-        logging.exception("PDF yaratishda xatolik")
-        await waiting.edit_text(
-            "❌ PDF yaratishda xatolik yuz berdi."
+        logger.exception("PDF yaratishda xatolik")
+        await message.answer(
+            "❌ PDF yaratishda xatolik yuz berdi. "
+            "Iltimos, qayta urinib ko‘ring."
         )
 
     finally:
-        if os.path.exists(filename):
-            os.remove(filename)
+        await remove_waiting(waiting)
+        if filename.exists():
+            filename.unlink()
 
+
+# =========================
+# START
+# =========================
 
 @dp.message(CommandStart())
-async def start(message: Message):
+async def start_handler(message: Message):
     await message.answer(
-        "Assalomu alaykum! 👋\n\n"
-        "Men talabalar uchun AI yordamchiman.\n\n"
-        "Menga oddiy savol bering — javob beraman.\n"
-        "Taqdimot kerak bo'lsa, taqdimot deb yozing.\n"
-        "PDF kerak bo'lsa, PDF deb yozing.\n\n"
-        "Misollar:\n"
-        "• Sun'iy intellekt nima?\n"
-        "• Shu mavzuda 15 slaydli taqdimot kerak.\n"
-        "• O'zbekiston tarixi haqida PDF tayyorla."
+        "👋 Assalomu alaykum!\n\n"
+        "Men Student AI botman.\n\n"
+        "📄 PDF yaratish uchun:\n"
+        "Masalan: O‘zbekiston tarixi haqida PDF qilib ber.\n\n"
+        "📊 Slayd yaratish uchun:\n"
+        "Masalan: Amir Temur haqida slayd tayyorla.\n\n"
+        "🤖 Oddiy savollaringizga ham javob beraman.\n\n"
+        "Buyruq yozishingiz shart emas!"
     )
 
 
-@dp.message(Command("ppt"))
-async def ppt_command(message: Message):
-    parts = message.text.split(maxsplit=1)
-
-    if len(parts) < 2:
-        await message.answer(
-            "Mavzuni yozing: /ppt Sun'iy intellekt"
-        )
-        return
-
-    await send_presentation(message, parts[1].strip())
-
-
-@dp.message(Command("pdf"))
-async def pdf_command(message: Message):
-    parts = message.text.split(maxsplit=1)
-
-    if len(parts) < 2:
-        await message.answer(
-            "Mavzuni yozing: /pdf O'zbekiston tarixi"
-        )
-        return
-
-    await send_pdf(message, parts[1].strip())
-
+# =========================
+# BARCHA XABARLARNI QABUL QILISH
+# =========================
 
 @dp.message(F.text)
-async def handle_message(message: Message):
-    text = message.text.strip()
-    intent = detect_intent(text)
+async def message_handler(message: Message):
+    user_text = message.text.strip()
 
-    if intent == "ppt":
-        topic = text
+    if not user_text:
+        return
 
-        for word in [
-            "taqdimot", "prezentatsiya",
-            "slaydli", "powerpoint", "ppt"
-        ]:
-            topic = topic.replace(word, "")
-            topic = topic.replace(word.capitalize(), "")
+    intent = detect_intent(user_text)
 
-        topic = topic.strip(" ,.!?")
+    if intent in ["pdf", "ppt"]:
+        topic = extract_topic(user_text)
 
         if not topic:
             await message.answer(
-                "Qaysi mavzuda taqdimot kerak?"
+                "Qaysi mavzuda tayyorlay? Mavzuni yozib yuboring."
             )
             return
 
-        await send_presentation(message, topic)
-
-    elif intent == "pdf":
-        topic = text
-        topic = topic.replace("PDF", "")
-        topic = topic.replace("pdf", "")
-        topic = topic.replace("qilib ber", "")
-        topic = topic.strip(" ,.!?")
-
-        if not topic:
-            await message.answer(
-                "Qaysi mavzuda PDF kerak?"
-            )
-            return
-
-        await send_pdf(message, topic)
-
-    else:
         waiting = await message.answer(
-            "⏳ Javob tayyorlanmoqda..."
+            "⏳ Faylingiz tayyorlanmoqda..."
         )
 
-        try:
-            result = await asyncio.to_thread(
-                generate_text, text
-            )
+        if intent == "pdf":
+            await send_pdf(message, topic, waiting)
 
-            # Avval AI javobi yuboriladi
-            await message.answer(result)
+        elif intent == "ppt":
+            await send_presentation(message, topic, waiting)
 
-            # Keyin kutish xabari avtomatik o'chiriladi
-            await remove_waiting(waiting)
+        return
 
-        except Exception:
-            logging.exception("AI javobida xatolik")
-            await waiting.edit_text(
-                "❌ Javob tayyorlashda xatolik yuz berdi."
-            )
+    # Oddiy savollarga Gemini javobi
+    waiting = await message.answer("⏳ Javob tayyorlanmoqda...")
+
+    try:
+        answer = await asyncio.to_thread(generate_text, user_text)
+
+        await remove_waiting(waiting)
+
+        if answer:
+            await message.answer(answer)
+        else:
+            await message.answer("Javob tayyorlashning imkoni bo‘lmadi.")
+
+    except Exception:
+        logger.exception("Gemini javobida xatolik")
+        await remove_waiting(waiting)
+        await message.answer(
+            "❌ Javob tayyorlashda xatolik yuz berdi."
+        )
 
 
-async def main():
-    print("Telegram bot ishga tushmoqda...")
-    await dp.start_polling(bot)
+# =========================
+# WEBHOOK VA SERVER
+# =========================
+
+async def health_check(request):
+    return web.Response(text="Student AI Bot ishlayapti!")
+
+
+async def telegram_webhook(request):
+    secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token"
+    )
+
+    if secret != WEBHOOK_SECRET:
+        return web.Response(status=403, text="Forbidden")
+
+    try:
+        data = await request.json()
+
+        update = Update.model_validate(
+            data,
+            context={"bot": bot}
+        )
+
+        await dp.feed_update(bot, update)
+
+        return web.Response(text="OK")
+
+    except Exception:
+        logger.exception("Webhook xatoligi")
+        return web.Response(status=500, text="Error")
+
+
+async def on_startup(app):
+    hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+
+    if not hostname:
+        raise RuntimeError(
+            "RENDER_EXTERNAL_HOSTNAME topilmadi. "
+            "Bot Render serverida ishga tushirilishi kerak."
+        )
+
+    webhook_url = f"https://{hostname}{WEBHOOK_PATH}"
+
+    await bot.set_webhook(
+        url=webhook_url,
+        secret_token=WEBHOOK_SECRET,
+        allowed_updates=dp.resolve_used_update_types()
+    )
+
+    logger.info("Telegram webhook muvaffaqiyatli ulandi.")
+
+
+async def on_shutdown(app):
+    await bot.delete_webhook()
+    await bot.session.close()
+
+
+def main():
+    app = web.Application()
+
+    app.router.add_get("/", health_check)
+    app.router.add_post(WEBHOOK_PATH, telegram_webhook)
+
+    app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
+
+    port = int(os.getenv("PORT", 10000))
+
+    web.run_app(
+        app,
+        host="0.0.0.0",
+        port=port
+    )
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
