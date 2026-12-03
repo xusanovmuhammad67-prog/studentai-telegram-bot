@@ -1,9 +1,10 @@
-aiogram
+
+aiogram==3.34.0
+aiohttp
+python-dotenv
 google-genai
 python-pptx
+reportlab
 Pillow
 matplotlib
-python-dotenv
-requests
-reportlab
-aiohttp
+XlsxWriter
