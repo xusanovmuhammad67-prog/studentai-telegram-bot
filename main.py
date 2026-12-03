@@ -16,7 +16,31 @@ from gemini_ai import generate_text
 from pdf_creator import create_pdf, create_presentation
 
 
+# ==============================
+# ENVIRONMENT
+# ==============================
+
 load_dotenv()
+
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
+
+BASE_DIR = Path(__file__).resolve().parent
+WEBHOOK_PATH = "/telegram-webhook"
+
+if not TOKEN:
+    raise ValueError("TELEGRAM_BOT_TOKEN topilmadi!")
+
+if not WEBHOOK_SECRET:
+    raise ValueError("WEBHOOK_SECRET topilmadi!")
+
+if len(WEBHOOK_SECRET) < 32:
+    raise ValueError("WEBHOOK_SECRET kamida 32 ta belgi bo'lishi kerak!")
+
+
+# ==============================
+# LOGGING
+# ==============================
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,21 +49,18 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
-BASE_DIR = Path(__file__).resolve().parent
 
-if not TOKEN:
-    raise ValueError("TELEGRAM_BOT_TOKEN topilmadi!")
-
-if not WEBHOOK_SECRET:
-    raise ValueError("WEBHOOK_SECRET topilmadi!")
+# ==============================
+# BOT
+# ==============================
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
-WEBHOOK_PATH = "/telegram-webhook"
 
+# ==============================
+# YORDAMCHI FUNKSIYALAR
+# ==============================
 
 def detect_intent(text):
     t = text.lower().strip()
@@ -67,9 +88,18 @@ def extract_topic(text):
     ]
 
     for pattern in patterns:
-        topic = re.sub(pattern, " ", topic, flags=re.IGNORECASE)
+        topic = re.sub(
+            pattern,
+            " ",
+            topic,
+            flags=re.IGNORECASE
+        )
 
-    return re.sub(r"\s+", " ", topic).strip(" .,!?-")
+    return re.sub(
+        r"\s+",
+        " ",
+        topic
+    ).strip(" .,!?-")
 
 
 async def remove_waiting(message):
@@ -83,46 +113,39 @@ async def send_long_message(message, text):
     text = str(text)
 
     for start in range(0, len(text), 4000):
-        await message.answer(text[start:start + 4000])
+        await message.answer(
+            text[start:start + 4000]
+        )
 
 
-async def send_presentation(message, topic, waiting):
+# ==============================
+# START COMMAND
+# ==============================
 
-    filename = BASE_DIR / (
-        f"presentation_{message.from_user.id}_"
-        f"{secrets.token_hex(5)}.pptx"
+@dp.message(CommandStart())
+async def start_handler(message: Message):
+
+    logger.info(
+        "START: user_id=%s",
+        message.from_user.id
     )
 
-    try:
-        await asyncio.to_thread(
-            create_presentation,
-            topic,
-            str(filename)
-        )
+    await message.answer(
+        "👋 Assalomu alaykum!\n\n"
+        "Men Student AI botman.\n\n"
+        "📄 PDF yaratish:\n"
+        "O'zbekiston tarixi haqida PDF qilib ber.\n\n"
+        "📊 Slayd yaratish:\n"
+        "Amir Temur haqida slayd tayyorla.\n\n"
+        "🤖 Oddiy savol:\n"
+        "Istalgan savolingizni yozing.\n\n"
+        "Sizga yordam berishga tayyorman!"
+    )
 
-        if not filename.exists():
-            raise FileNotFoundError("PPTX fayli yaratilmadi!")
 
-        await message.answer_document(
-            FSInputFile(str(filename)),
-            caption=f"✅ {topic} mavzusidagi taqdimot tayyor!"
-        )
-
-    except Exception:
-        logger.exception("PowerPoint yaratish xatosi")
-        await message.answer(
-            "❌ Taqdimot yaratishda xatolik yuz berdi."
-        )
-
-    finally:
-        await remove_waiting(waiting)
-
-        try:
-            if filename.exists():
-                filename.unlink()
-        except Exception:
-            logger.exception("PPTX faylini o'chirish xatosi")
-
+# ==============================
+# PDF YARATISH
+# ==============================
 
 async def send_pdf(message, topic, waiting):
 
@@ -164,7 +187,9 @@ Talablar:
         )
 
         if not filename.exists():
-            raise FileNotFoundError("PDF fayli yaratilmadi!")
+            raise FileNotFoundError(
+                "PDF fayli yaratilmadi!"
+            )
 
         await message.answer_document(
             FSInputFile(str(filename)),
@@ -173,6 +198,7 @@ Talablar:
 
     except Exception:
         logger.exception("PDF yaratish xatosi")
+
         await message.answer(
             "❌ PDF yaratishda xatolik yuz berdi."
         )
@@ -184,24 +210,63 @@ Talablar:
             if filename.exists():
                 filename.unlink()
         except Exception:
-            logger.exception("PDF faylini o'chirish xatosi")
+            logger.exception(
+                "PDF faylini o'chirish xatosi"
+            )
 
 
-@dp.message(CommandStart())
-async def start_handler(message: Message):
+# ==============================
+# POWERPOINT YARATISH
+# ==============================
 
-    await message.answer(
-        "👋 Assalomu alaykum!\n\n"
-        "Men Student AI botman.\n\n"
-        "📄 PDF yaratish:\n"
-        "O'zbekiston tarixi haqida PDF qilib ber.\n\n"
-        "📊 Slayd yaratish:\n"
-        "Amir Temur haqida slayd tayyorla.\n\n"
-        "🤖 Oddiy savol:\n"
-        "Istalgan savolingizni yozing.\n\n"
-        "Sizga yordam berishga tayyorman!"
+async def send_presentation(message, topic, waiting):
+
+    filename = BASE_DIR / (
+        f"presentation_{message.from_user.id}_"
+        f"{secrets.token_hex(5)}.pptx"
     )
 
+    try:
+        await asyncio.to_thread(
+            create_presentation,
+            topic,
+            str(filename)
+        )
+
+        if not filename.exists():
+            raise FileNotFoundError(
+                "PPTX fayli yaratilmadi!"
+            )
+
+        await message.answer_document(
+            FSInputFile(str(filename)),
+            caption=f"✅ {topic} mavzusidagi taqdimot tayyor!"
+        )
+
+    except Exception:
+        logger.exception(
+            "PowerPoint yaratish xatosi"
+        )
+
+        await message.answer(
+            "❌ Taqdimot yaratishda xatolik yuz berdi."
+        )
+
+    finally:
+        await remove_waiting(waiting)
+
+        try:
+            if filename.exists():
+                filename.unlink()
+        except Exception:
+            logger.exception(
+                "PPTX faylini o'chirish xatosi"
+            )
+
+
+# ==============================
+# XABARLARNI QABUL QILISH
+# ==============================
 
 @dp.message(F.text)
 async def message_handler(message: Message):
@@ -210,6 +275,11 @@ async def message_handler(message: Message):
 
     if not user_text:
         return
+
+    logger.info(
+        "Xabar keldi: user_id=%s",
+        message.from_user.id
+    )
 
     intent = detect_intent(user_text)
 
@@ -228,9 +298,17 @@ async def message_handler(message: Message):
         )
 
         if intent == "pdf":
-            await send_pdf(message, topic, waiting)
+            await send_pdf(
+                message,
+                topic,
+                waiting
+            )
         else:
-            await send_presentation(message, topic, waiting)
+            await send_presentation(
+                message,
+                topic,
+                waiting
+            )
 
         return
 
@@ -247,32 +325,81 @@ async def message_handler(message: Message):
         await remove_waiting(waiting)
 
         if answer:
-            await send_long_message(message, answer)
+            await send_long_message(
+                message,
+                answer
+            )
         else:
-            await message.answer("Javob topilmadi.")
+            await message.answer(
+                "Javob topilmadi."
+            )
 
     except Exception:
-        logger.exception("AI javob xatosi")
+        logger.exception(
+            "AI javob xatosi"
+        )
+
         await remove_waiting(waiting)
+
         await message.answer(
             "❌ Javob tayyorlashda xatolik yuz berdi."
         )
 
 
-async def health_check(request):
-    return web.Response(text="Student AI Bot ishlayapti!")
+# ==============================
+# BOSHQA XABARLAR
+# ==============================
 
+@dp.message()
+async def other_messages(message: Message):
+
+    await message.answer(
+        "Iltimos, matn ko'rinishida xabar yuboring."
+    )
+
+
+# ==============================
+# SERVER HEALTH CHECK
+# ==============================
+
+async def health_check(request):
+
+    return web.Response(
+        text="Student AI Bot ishlayapti!"
+    )
+
+
+# ==============================
+# TELEGRAM WEBHOOK
+# ==============================
 
 async def telegram_webhook(request):
 
-    secret = request.headers.get(
-        "X-Telegram-Bot-Api-Secret-Token"
+    logger.info(
+        "Telegram webhook so'rovi keldi!"
     )
 
-    if secret != WEBHOOK_SECRET:
-        return web.Response(status=403, text="Forbidden")
+    secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token",
+        ""
+    )
+
+    if not secrets.compare_digest(
+        secret,
+        WEBHOOK_SECRET
+    ):
+
+        logger.error(
+            "Webhook SECRET mos kelmadi!"
+        )
+
+        return web.Response(
+            status=403,
+            text="Forbidden"
+        )
 
     try:
+
         data = await request.json()
 
         update = Update.model_validate(
@@ -280,56 +407,116 @@ async def telegram_webhook(request):
             context={"bot": bot}
         )
 
-        await dp.feed_update(bot, update)
+        logger.info(
+            "Update qabul qilindi: %s",
+            update.update_id
+        )
 
-        return web.Response(text="OK")
+        await dp.feed_update(
+            bot,
+            update
+        )
+
+        logger.info(
+            "Update muvaffaqiyatli bajarildi!"
+        )
+
+        return web.Response(
+            text="OK"
+        )
 
     except Exception:
-        logger.exception("Webhook xatosi")
-        return web.Response(status=500, text="Error")
 
+        logger.exception(
+            "Webhook xatosi"
+        )
+
+        return web.Response(
+            status=500,
+            text="Error"
+        )
+
+
+# ==============================
+# SERVER STARTUP
+# ==============================
 
 async def on_startup(app):
 
-    hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+    hostname = os.getenv(
+        "RENDER_EXTERNAL_HOSTNAME"
+    )
 
     if not hostname:
+
         raise RuntimeError(
             "RENDER_EXTERNAL_HOSTNAME topilmadi!"
         )
 
-    webhook_url = f"https://{hostname}{WEBHOOK_PATH}"
+    webhook_url = (
+        f"https://{hostname}{WEBHOOK_PATH}"
+    )
 
     await bot.set_webhook(
         url=webhook_url,
         secret_token=WEBHOOK_SECRET,
-        allowed_updates=dp.resolve_used_update_types()
+        allowed_updates=dp.resolve_used_update_types(),
+        drop_pending_updates=False
     )
 
-    logger.info("Webhook muvaffaqiyatli ulandi!")
+    logger.info(
+        "Webhook muvaffaqiyatli ulandi: %s",
+        webhook_url
+    )
 
+
+# ==============================
+# SERVER SHUTDOWN
+# ==============================
 
 async def on_shutdown(app):
 
-    try:
-        await bot.delete_webhook()
-    except Exception:
-        logger.exception("Webhookni o'chirish xatosi")
+    logger.info(
+        "Server to'xtatilmoqda..."
+    )
 
     await bot.session.close()
 
+
+# ==============================
+# MAIN
+# ==============================
 
 def main():
 
     app = web.Application()
 
-    app.router.add_get("/", health_check)
-    app.router.add_post(WEBHOOK_PATH, telegram_webhook)
+    app.router.add_get(
+        "/",
+        health_check
+    )
 
-    app.on_startup.append(on_startup)
-    app.on_shutdown.append(on_shutdown)
+    app.router.add_post(
+        WEBHOOK_PATH,
+        telegram_webhook
+    )
 
-    port = int(os.getenv("PORT", "10000"))
+    app.on_startup.append(
+        on_startup
+    )
+
+    app.on_shutdown.append(
+        on_shutdown
+    )
+
+    port = int(
+        os.getenv("PORT", "10000")
+    )
+
+    logger.info(
+        "Server %s portda ishga tushmoqda",
+        port
+    )
 
     web.run_app(
         app,
